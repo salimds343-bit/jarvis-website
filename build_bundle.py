@@ -7,6 +7,7 @@ BUNDLE = os.path.join(DL_DIR, "Jarvis-Setup-All-x64.zip")
 SPLIT_TARGETS = [
     "Jarvis-Setup-x64.exe",
     "Jarvis-Updater-x64.exe",
+    "vosk-engine-ru.zip",
 ]
 PARTS = [
     "Jarvis-Setup-x64.exe",
@@ -20,6 +21,7 @@ REQUIRED = [
     "Jarvis-Android-v8.0.apk",
     "Jarvis-Setup-Linux-x64.tar.gz",
     "Jarvis-Setup-All-x64.zip",
+    "vosk-engine-ru.zip",
 ]
 
 os.makedirs(DL_DIR, exist_ok=True)
