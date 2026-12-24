@@ -1,0 +1,466 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>J.A.R.V.I.S. v8.0 — Личный голосовой ассистент для ПК и телефона</title>
+  <meta name="description" content="J.A.R.V.I.S. v8.0 — защищённый личный голосовой ассистент для Windows и Linux с живым офлайн-голосом, анти-эхо защитой, мониторингом CPU/GPU и мобильным PWA.">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta name="theme-color" content="#070a12">
+  <link rel="icon" href="assets/jarvis.ico">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css?v=807">
+</head>
+<body>
+  <!-- Анимация открытия сайта J.A.R.V.I.S. -->
+  <div id="siteIntro" class="siteIntro" aria-label="Загрузка J.A.R.V.I.S.">
+    <div class="introInner">
+      <div class="introReactor">
+        <svg viewBox="0 0 240 240" aria-hidden="true">
+          <defs>
+            <radialGradient id="iGlow" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#93c5fd" stop-opacity=".75"/>
+              <stop offset="48%" stop-color="#3b82f6" stop-opacity=".28"/>
+              <stop offset="100%" stop-color="#070a12" stop-opacity="0"/>
+            </radialGradient>
+            <radialGradient id="iCore" cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stop-color="#ffffff"/>
+              <stop offset="38%" stop-color="#bfdbfe"/>
+              <stop offset="76%" stop-color="#2563eb" stop-opacity=".95"/>
+              <stop offset="100%" stop-color="#1d4ed8" stop-opacity=".1"/>
+            </radialGradient>
+          </defs>
+          <circle cx="120" cy="120" r="112" fill="url(#iGlow)" class="iPulse"/>
+          <g class="iRingOuter" fill="none" stroke="#60a5fa">
+            <circle cx="120" cy="120" r="102" stroke-width="1.2" stroke-dasharray="3 9" opacity=".55"/>
+            <circle cx="120" cy="120" r="88" stroke-width="2.6" stroke-dasharray="60 120 30 120" stroke-linecap="round" opacity=".88"/>
+          </g>
+          <g class="iRingInner" fill="none">
+            <circle cx="120" cy="120" r="70" stroke="rgba(148,163,184,.2)" stroke-width="4"/>
+            <path d="M120 50 A70 70 0 0 1 182 88" stroke="#60a5fa" stroke-width="4.5" stroke-linecap="round"/>
+            <path d="M120 190 A70 70 0 0 1 58 152" stroke="#818cf8" stroke-width="4.5" stroke-linecap="round"/>
+          </g>
+          <circle cx="120" cy="120" r="42" fill="url(#iCore)" class="iCorePulse"/>
+          <path d="M111 120 L127 110 L123 120 L127 130 Z" fill="#ffffff"/>
+        </svg>
+      </div>
+      <div class="introTitle">J.A.R.V.I.S.</div>
+      <div class="introBy">CREATED BY <span>SK SALIM</span></div>
+      <div class="introBar"><div class="introBarFill" id="introBarFill"></div></div>
+      <div class="introMeta">
+        <span id="introStatus">ИНИЦИАЛИЗАЦИЯ СИСТЕМ…</span>
+        <b id="introPct">0%</b>
+      </div>
+    </div>
+  </div>
+
+  <div class="ambient" aria-hidden="true">
+    <div class="blob b1"></div>
+    <div class="blob b2"></div>
+    <div class="blob b3"></div>
+  </div>
+
+  <!-- Навигация -->
+  <header class="navWrap">
+    <nav class="nav container">
+      <a href="#" class="logo">
+        <img src="assets/icon-192.png" alt="J.A.R.V.I.S." class="logoImg">
+        <span class="logoText">J.A.R.V.I.S.</span>
+        <span class="badge">v8.0</span>
+      </a>
+      <div class="navLinks">
+        <a href="#features">Возможности</a>
+        <a href="#commands">Команды</a>
+        <a href="#mobile">Телефон</a>
+        <a href="#download">Скачать</a>
+        <a href="#report">Ошибки</a>
+      </div>
+      <div class="navCta">
+        <a href="downloads/Jarvis-Setup-x64.exe" download class="btn btnPrimary btnSm">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Скачать для ПК</span>
+        </a>
+      </div>
+    </nav>
+  </header>
+
+  <main>
+    <!-- HERO -->
+    <section class="hero container">
+      <div class="heroLeft reveal">
+        <div class="eyebrow">
+          <span class="dotLive"></span>
+          Релиз v8.0 · Живой голос офлайн · Анти-эхо · Windows · Linux · Android
+        </div>
+        <h1>
+          Твой личный <span class="grad">Джарвис</span><br>
+          для ПК и телефона
+        </h1>
+        <p class="heroLead">
+          Голосовой ассистент нового поколения в стиле тёмного стекла. Открывает любые игры и программы, озвучивает температуры CPU/GPU, время и команды <strong>живым фирменным голосом без подписок</strong> — полностью локально и с максимальной защитой.
+        </p>
+
+        <div class="heroActions">
+          <a href="downloads/Jarvis-Setup-x64.exe" download class="btn btnPrimary btnLg">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Windows x64
+            <small>22.6 МБ</small>
+          </a>
+          <a href="downloads/Jarvis-Setup-Linux-x64.tar.gz" download class="btn btnGhost btnLg">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            Linux x64
+            <small>11.8 МБ</small>
+          </a>
+          <a href="#demo-stage" class="btn btnGhost btnLg" id="heroDemoBtn">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+            Послушать голос
+          </a>
+        </div>
+
+        <div class="heroStats">
+          <div class="statItem">
+            <b>100%</b>
+            <span>автономная работа</span>
+          </div>
+          <div class="statDiv"></div>
+          <div class="statItem">
+            <b>0 ₽</b>
+            <span>без подписок и ключей</span>
+          </div>
+          <div class="statDiv"></div>
+          <div class="statItem">
+            <b>24/7</b>
+            <span>максимальная защита</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ИНТЕРАКТИВНЫЙ МАКЕТ ДЖАРВИСА (как в приложении и на видео) -->
+      <div class="heroRight reveal" id="demo-stage">
+        <div class="appFrame" id="demoFrame">
+          <div class="appTopBar">
+            <div class="appBrand">
+              <span class="miniOrb"></span>
+              <strong>J.A.R.V.I.S.</strong>
+              <span class="appPill" id="demoStatusPill"><i class="pillDot"></i><span id="demoStatusTxt">Готов к команде</span></span>
+            </div>
+            <div class="winDots" aria-hidden="true">
+              <span>─</span><span>□</span><span>×</span>
+            </div>
+          </div>
+
+          <div class="appTelem">
+            <div class="tMini">
+              <small>CPU</small>
+              <b>34°C</b>
+              <div class="tBar"><i class="w28"></i></div>
+            </div>
+            <div class="tMini">
+              <small>GPU</small>
+              <b>49°C</b>
+              <div class="tBar"><i class="w49"></i></div>
+            </div>
+            <div class="tMini">
+              <small>НАГР. GPU</small>
+              <b>14%</b>
+              <div class="tBar"><i class="w14"></i></div>
+            </div>
+          </div>
+
+          <div class="orbWrap" id="demoOrbBtn" title="Нажмите, чтобы услышать приветствие Джарвиса">
+            <svg class="orbSvg" viewBox="0 0 300 300" aria-hidden="true">
+              <defs>
+                <radialGradient id="sHalo" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#60a5fa" stop-opacity=".5"/>
+                  <stop offset="50%" stop-color="#3b82f6" stop-opacity=".18"/>
+                  <stop offset="100%" stop-color="#090d16" stop-opacity="0"/>
+                </radialGradient>
+                <radialGradient id="sCore" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#ffffff"/>
+                  <stop offset="35%" stop-color="#bfdbfe"/>
+                  <stop offset="72%" stop-color="#3b82f6" stop-opacity=".92"/>
+                  <stop offset="100%" stop-color="#1e40af" stop-opacity=".15"/>
+                </radialGradient>
+              </defs>
+              <g class="orbGlow">
+                <circle cx="150" cy="150" r="140" fill="url(#sHalo)"/>
+                <circle cx="150" cy="150" r="116" fill="rgba(59,130,246,.08)" stroke="rgba(147,197,253,.16)" stroke-width="1"/>
+                <circle cx="150" cy="150" r="94" fill="rgba(59,130,246,.12)" stroke="rgba(96,165,250,.22)" stroke-width="1.2"/>
+              </g>
+              <g class="orbR1" fill="none" stroke="#93c5fd">
+                <circle cx="150" cy="150" r="130" stroke-width="1" stroke-dasharray="2 10" opacity=".45"/>
+                <circle cx="150" cy="150" r="106" stroke-width="3" stroke-dasharray="50 180 28 180" stroke-linecap="round" opacity=".7"/>
+              </g>
+              <g class="orbR2" fill="none">
+                <circle cx="150" cy="150" r="86" stroke="rgba(148,163,184,.18)" stroke-width="5"/>
+                <path d="M150 64 A86 86 0 0 1 224 107" stroke="#60a5fa" stroke-width="5.5" stroke-linecap="round"/>
+              </g>
+              <g class="orbCore">
+                <circle cx="150" cy="150" r="52" fill="url(#sCore)"/>
+                <circle cx="150" cy="150" r="32" fill="rgba(59,130,246,.52)" stroke="#93c5fd" stroke-width="1.6"/>
+                <path d="M139 150 L158 139 L153 150 L158 161 Z" fill="#ffffff"/>
+              </g>
+            </svg>
+            <div class="eqWave" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+          </div>
+
+          <div class="demoChat" id="demoChat">
+            <div class="bubble u">Молодец, Джарвис!</div>
+            <div class="bubble j">Стараюсь для вас, сэр.</div>
+          </div>
+
+          <div class="demoScenarios">
+            <button type="button" class="scBtn active" data-key="praise" data-u="Молодец, Джарвис!" data-j="Стараюсь для вас, сэр.">👍 Молодец</button>
+            <button type="button" class="scBtn" data-key="work_mode_open" data-u="Джарвис, режим работы" data-j="Режим работы активирован, сэр. Закрываю лишние вкладки и открываю ваши рабочие приложения.">💼 Режим работы</button>
+            <button type="button" class="scBtn" data-key="diag_ok" data-u="Диагностика ПК" data-j="Анализирую. Ядро в норме, система готова к играм и тяжёлым задачам, сэр.">⚡ Диагностика</button>
+            <button type="button" class="scBtn" data-key="long_work" data-u="(Через 2 часа работы)" data-j="Сэр, вы уже долго работаете. Может, сделать перерыв?">⏰ Перерыв</button>
+            <button type="button" class="scBtn" data-key="creator_sksalim" data-u="Кто твой создатель?" data-j="Мой создатель — SK SALIM.">👑 Создатель</button>
+            <button type="button" class="scBtn" data-key="joke1" data-u="Расскажи шутку" data-j="Я бы пошутил про программистов, но вы всё равно скажете, что это баг.">😄 Шутка</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ВОЗМОЖНОСТИ (BENTO GRID) -->
+    <section id="features" class="section container">
+      <div class="secHead reveal">
+        <span class="secTag">ВОЗМОЖНОСТИ</span>
+        <h2>Сделан так, чтобы им хотелось<br>пользоваться каждый день</h2>
+        <p>Никаких платных подписок, никаких тяжёлых движков — всё работает локально, быстро и звучит как в кино.</p>
+      </div>
+
+      <div class="bento">
+        <article class="bCard bWide reveal">
+          <div class="bIcon blue">🎙️</div>
+          <h3>Живой фирменный голос — 100% офлайн</h3>
+          <p>Озвучивает ответы, температуры процессора и видеокарты, время, погоду, скриншоты, факты, шутки и монетку единым глубоким голосом Джарвиса без интернета и подписок. Встроенный анти-эхо барьер гарантирует, что он никогда не слышит сам себя.</p>
+          <div class="bMeta">
+            <span>Единый живой тембр</span>
+            <span>Анти-эхо щит</span>
+            <span>100% офлайн</span>
+          </div>
+        </article>
+
+        <article class="bCard reveal">
+          <div class="bIcon green">🛡️</div>
+          <h3>Максимальная защита без утечек</h3>
+          <p>Строгий CSP, защита от XSS и инъекций, одноразовые токены, лимиты запросов и 100% локальная работа — никаких внешних API-ключей и облачных утечек.</p>
+        </article>
+
+        <article class="bCard reveal">
+          <div class="bIcon green">🎮</div>
+          <h3>Запуск игр, команд и мини-игр</h3>
+          <p>Мгновенно открывает любые установленные игры и программы, делает скриншоты, бросает кубик и монетку, играет в «камень, ножницы, бумага» и реагирует на похвалу.</p>
+        </article>
+
+        <article class="bCard reveal">
+          <div class="bIcon indigo">⚡</div>
+          <h3>Живые температуры CPU и GPU</h3>
+          <p>Датчики процессора, видеокарты, VRAM и загрузки прямо в шапке. При запуске — плавная 3D-анимация сканирования всех систем ПК.</p>
+        </article>
+
+        <article class="bCard reveal">
+          <div class="bIcon cyan">🖥️</div>
+          <h3>Безрамочный тёмный HUD</h3>
+          <p>Системная белая рамка Windows полностью скрыта — аккуратная тёмная шапка, перетаскивание окна, 3 темы оформления и защита питания с подтверждением.</p>
+        </article>
+
+        <article class="bCard bWide reveal">
+          <div class="bIcon purple">📱</div>
+          <h3>Готовое приложение для Android (APK) со встроенным микрофоном</h3>
+          <p>Установи отдельный файл <code>Jarvis-Android-v8.0.apk</code> прямо на телефон — внутри встроен нативный системный микрофон Android (работает без блокировок браузера), 303 офлайн-голоса и анимация запуска.</p>
+          <div class="bMeta">
+            <span>Нативный микрофон</span>
+            <span>Android 8 – 16</span>
+            <span>Подписанный APK</span>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ИНТЕРАКТИВНЫЕ КОМАНДЫ -->
+    <section id="commands" class="section container">
+      <div class="secHead reveal">
+        <span class="secTag">ГОЛОСОВЫЕ КОМАНДЫ</span>
+        <h2>Просто скажи «Джарвис…»</h2>
+        <p>Нажми на любую команду, чтобы услышать, как отвечает настоящий Джарвис v8.0.</p>
+      </div>
+
+      <div class="cmdTabs reveal" role="tablist">
+        <button type="button" class="cmdTab active" data-cat="pc">Система и ПК</button>
+        <button type="button" class="cmdTab" data-cat="scenes">Сценарии</button>
+        <button type="button" class="cmdTab" data-cat="fun">Общение</button>
+      </div>
+
+      <div class="cmdPanel reveal" id="cmdPanel"></div>
+    </section>
+
+    <!-- МОБИЛЬНАЯ СЕКЦИЯ -->
+    <section id="mobile" class="section container">
+      <div class="mobileBanner reveal">
+        <div class="mobText">
+          <span class="secTag">ПРИЛОЖЕНИЕ ДЛЯ ТЕЛЕФОНА</span>
+          <h2>J.A.R.V.I.S. на твоём Android-смартфоне</h2>
+          <p>Отдельное приложение <strong>Jarvis-Android-v8.0.apk</strong> со встроенным нативным микрофоном Android — работает сразу после установки, без ограничений браузера, с живыми ответами и 303 офлайн-голосами внутри.</p>
+          <ul class="mobSteps">
+            <li><b>1.</b> Скачай файл <code>Jarvis-Android-v8.0.apk</code> на телефон</li>
+            <li><b>2.</b> Открой файл и подтверди установку</li>
+            <li><b>3.</b> Разреши доступ к микрофону и скажи «Джарвис!»</li>
+          </ul>
+          <div class="mobCta">
+            <a href="downloads/Jarvis-Android-v8.0.apk" download class="btn btnPrimary">
+              Скачать для Android (.apk)
+            </a>
+          </div>
+        </div>
+        <div class="mobCardMock">
+          <div class="mobPhone">
+            <div class="mobNotch"></div>
+            <img src="assets/icon-512.png" alt="J.A.R.V.I.S. Mobile" class="mobAppIcon">
+            <b>J.A.R.V.I.S.</b>
+            <small>Android App · v8.0</small>
+            <div class="mobBadgeRow">
+              <span>Android APK</span>
+              <span>Микрофон OK</span>
+              <span>Офлайн</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- СКАЧАТЬ -->
+    <section id="download" class="section container">
+      <div class="secHead reveal">
+        <span class="secTag">СКАЧАТЬ J.A.R.V.I.S. v8.0</span>
+        <h2>Выбери свою платформу</h2>
+        <p>Полностью готовые установщики для Windows, Linux и отдельное приложение для Android с живым офлайн-голосом и анти-эхо защитой.</p>
+      </div>
+
+      <div class="dlGrid">
+        <div class="dlCard dlFeatured reveal">
+          <div class="dlTop">
+            <span class="dlOs">Windows 10 / 11 (x64)</span>
+            <span class="dlTag">Всё включено</span>
+          </div>
+          <h3>Jarvis-Setup-x64.exe</h3>
+          <p>Полностью автономный установщик: сам Джарвис v8.0, живой голос и встроенная среда уже внутри. Не просит ничего докачивать, открывается на любом ПК и сразу запускает Джарвис.</p>
+          <div class="dlMeta">Версия 8.0 · 22.6 МБ · Без зависимостей</div>
+          <a href="downloads/Jarvis-Setup-x64.exe" download class="btn btnPrimary btnFull">
+            Скачать для Windows x64
+          </a>
+        </div>
+
+        <div class="dlCard dlFeatured reveal">
+          <div class="dlTop">
+            <span class="dlOs">Windows · Обновление</span>
+            <span class="dlTag">Поверх старой версии</span>
+          </div>
+          <h3>Jarvis-Updater-x64.exe</h3>
+          <p>Лёгкий сетап-обновление: сам находит установленного старого Джарвиса, бережно обновляет все файлы до v8.0 и <strong>сохраняет ваши настройки и файлы</strong>.</p>
+          <div class="dlMeta">Версия 8.0 · 12.0 МБ · Для тех, у кого уже есть Джарвис</div>
+          <a href="downloads/Jarvis-Updater-x64.exe" download class="btn btnPrimary btnFull">
+            Скачать обновление (12 МБ)
+          </a>
+        </div>
+
+        <div class="dlCard dlFeatured reveal">
+          <div class="dlTop">
+            <span class="dlOs">Android 8 – 16</span>
+            <span class="dlTag">Нативный микрофон</span>
+          </div>
+          <h3>Jarvis-Android-v8.0.apk</h3>
+          <p>Отдельное приложение для телефона со встроенным системным микрофоном Android (работает без блокировок браузера), живым голосом и анимацией Дугового Реактора.</p>
+          <div class="dlMeta" id="apkMeta">Версия 8.0 · 18.6 МБ · APK · Микрофон + Wi-Fi порт 8765</div>
+          <a href="downloads/Jarvis-Android-v8.0.apk" download class="btn btnPrimary btnFull">
+            Скачать для Android (.apk)
+          </a>
+        </div>
+
+        <div class="dlCard dlFeatured reveal">
+          <div class="dlTop">
+            <span class="dlOs">Linux (x64)</span>
+            <span class="dlTag">Установщик</span>
+          </div>
+          <h3>Jarvis-Setup-Linux-x64.tar.gz</h3>
+          <p>Готовый установщик со скриптами <code>install.sh</code> и <code>uninstall.sh</code>, ярлыком <code>.desktop</code> в меню приложений и полной офлайн-озвучкой. Установка: <code>./install.sh</code>.</p>
+          <div class="dlMeta">Версия 8.0 · 11.8 МБ · Ubuntu / Debian / Arch / Fedora</div>
+          <a href="downloads/Jarvis-Setup-Linux-x64.tar.gz" download class="btn btnPrimary btnFull">
+            Скачать для Linux x64
+          </a>
+        </div>
+
+        <div class="dlCard reveal">
+          <div class="dlTop">
+            <span class="dlOs">Полный комплект ПК</span>
+            <span class="dlTag muted">ZIP</span>
+          </div>
+          <h3>Jarvis-Setup-All-x64.zip</h3>
+          <p>Сразу оба установщика для ПК (Windows x64 + Linux x64) и подробная инструкция в одном архиве — удобно отправить другу или сохранить на флешку.</p>
+          <div class="dlMeta">Версия 8.0 · 46.3 МБ · Всё включено</div>
+          <a href="downloads/Jarvis-Setup-All-x64.zip" download class="btn btnGhost btnFull">
+            Скачать общий архив
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- СООБЩИТЬ ОБ ОШИБКЕ -->
+    <section id="report" class="section container">
+      <div class="reportCard reveal">
+        <div class="reportHead">
+          <span class="secTag">ПОДДЕРЖКА · SK SALIM</span>
+          <h2>Сообщите об ошибках нам</h2>
+          <p>Нашли баг, зависание или идею для улучшения J.A.R.V.I.S.? Напишите нам — мы всё проверим и исправим в следующем обновлении.</p>
+        </div>
+
+        <form id="bugForm" class="bugForm" novalidate>
+          <div class="bugGrid">
+            <label class="bugField">
+              <span>Ваше имя или Telegram (необязательно)</span>
+              <input type="text" id="bugContact" name="contact" maxlength="80" placeholder="@username или имя" autocomplete="off">
+            </label>
+            <label class="bugField">
+              <span>Где возникла ошибка?</span>
+              <select id="bugPlatform" name="platform">
+                <option value="Windows x64">Приложение Windows x64</option>
+                <option value="Android APK">Приложение Android (.apk)</option>
+                <option value="Linux x64">Приложение Linux x64</option>
+                <option value="Mobile PWA">Мобильный PWA</option>
+                <option value="Website">Сайт</option>
+              </select>
+            </label>
+          </div>
+          <label class="bugField">
+            <span>Опишите проблему подробно</span>
+            <textarea id="bugMessage" name="message" rows="4" maxlength="1500" required placeholder="Например: что вы нажали или сказали, и что произошло…"></textarea>
+          </label>
+          <input type="text" id="bugTrap" name="website_url" class="hpTrap" tabindex="-1" autocomplete="off" aria-hidden="true">
+          <div class="bugFoot">
+            <span id="bugStatus" class="bugStatus" role="status" aria-live="polite"></span>
+            <button type="submit" id="bugSubmitBtn" class="btn btnPrimary">Отправить отчёт об ошибке</button>
+          </div>
+        </form>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer container">
+    <div class="footLeft">
+      <img src="assets/icon-192.png" alt="J.A.R.V.I.S." width="26" height="26">
+      <span><strong>J.A.R.V.I.S. v8.0</strong> · Создатель — <strong>SK SALIM</strong></span>
+    </div>
+    <div class="footRight">
+      <span>100% локально · Windows · Linux · Android · Без подписок</span>
+    </div>
+  </footer>
+
+  <div class="toast" id="siteToast" role="status" aria-live="polite"></div>
+
+  <script src="app.js?v=806"></script>
+</body>
+</html>

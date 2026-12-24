@@ -1,0 +1,5 @@
+User-agent: *
+Allow: /
+Disallow: /server.py
+Disallow: /Dockerfile
+Disallow: /railway.json
