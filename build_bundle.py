@@ -12,12 +12,14 @@ SPLIT_TARGETS = [
 PARTS = [
     "Jarvis-Setup-x64.exe",
     "Jarvis-Updater-x64.exe",
+    "Jarvis-Setup-macOS.tar.gz",
     "Jarvis-Setup-Linux-x64.tar.gz",
     "README_SETUP.txt",
 ]
 REQUIRED = [
     "Jarvis-Setup-x64.exe",
     "Jarvis-Updater-x64.exe",
+    "Jarvis-Setup-macOS.tar.gz",
     "Jarvis-Android-v8.0.apk",
     "Jarvis-Setup-Linux-x64.tar.gz",
     "Jarvis-Setup-All-x64.zip",
