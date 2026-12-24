@@ -104,8 +104,8 @@
       if (statusTxt) statusTxt.textContent = 'Слушаю вас';
     };
 
-    var a = new Audio('assets/voices/' + key + '.mp3?v=812');
-    a.volume = 0.85;
+    var a = new Audio('assets/voices/' + key + '.mp3?v=813');
+    a.volume = 0.92;
     a.preload = 'auto';
     audio = a;
     a.onended = finish;
