@@ -12,11 +12,14 @@ Features:
   - Chunked streaming + HTTP Range support for installer downloads
 """
 import collections
+import hashlib
 import json
 import mimetypes
 import os
 import posixpath
 import re
+import secrets
+import socket
 import sys
 import threading
 import time
@@ -75,11 +78,97 @@ CSP_HEADER = (
 # Bounded per-IP rate limiter + auto-ban
 RATE_LOCK = threading.Lock()
 RATE_WINDOW = 10.0
-RATE_MAX_REQ = 80       # normal page + assets + downloads easily fit under 80/10s
+RATE_MAX_REQ = 120      # normal page + assets + cloud relay telemetry fit comfortably under 120/10s
 BAN_DURATION = 120.0    # 2 min ban for aggressive flood/scanner bots
 MAX_TRACKED_IPS = 10000
 IP_HITS: dict[str, collections.deque] = {}
 IP_BANS: dict[str, float] = {}
+
+# ---------- J.A.R.V.I.S. Worldwide Cloud Relay + Wake-on-LAN Hub ----------
+RELAY_LOCK = threading.Lock()
+RELAY_ROOMS: dict[str, dict] = {}
+RELAY_MAX_ROOMS = 2500
+RELAY_HOST_MAX_BYTES = 524288    # 512 KB for host app list + telemetry snapshot
+RELAY_CLIENT_MAX_BYTES = 65536   # 64 KB for mobile commands
+RELAY_BAD_LOCK = threading.Lock()
+RELAY_BAD_HITS: dict[str, collections.deque] = {}
+RELAY_BAD_WINDOW = 300.0
+RELAY_BAD_MAX = 12               # max 12 wrong pair-code guesses per 5 min per IP
+MAC_RE = re.compile(r"^[0-9A-Fa-f]{12}$")
+
+
+def _norm_pair_code(raw: str) -> str:
+    s = re.sub(r"[^A-Za-z0-9]", "", str(raw or "")).upper()
+    return s if 8 <= len(s) <= 24 else ""
+
+
+def _fmt_pair_code(norm_code: str) -> str:
+    if len(norm_code) == 12:
+        return f"{norm_code[:4]}-{norm_code[4:8]}-{norm_code[8:]}"
+    return norm_code
+
+
+def _relay_bad_allowed(ip: str) -> bool:
+    now = time.monotonic()
+    with RELAY_BAD_LOCK:
+        if len(RELAY_BAD_HITS) > MAX_TRACKED_IPS:
+            for old_ip in list(RELAY_BAD_HITS.keys())[: MAX_TRACKED_IPS // 4]:
+                RELAY_BAD_HITS.pop(old_ip, None)
+        dq = RELAY_BAD_HITS.get(ip)
+        if not dq:
+            return True
+        while dq and dq[0] < now - RELAY_BAD_WINDOW:
+            dq.popleft()
+        return len(dq) < RELAY_BAD_MAX
+
+
+def _relay_record_bad(ip: str):
+    now = time.monotonic()
+    with RELAY_BAD_LOCK:
+        dq = RELAY_BAD_HITS.setdefault(ip, collections.deque())
+        while dq and dq[0] < now - RELAY_BAD_WINDOW:
+            dq.popleft()
+        dq.append(now)
+
+
+def _send_wol_udp(target_ip: str, mac_raw: str, custom_port: int = 9) -> bool:
+    clean_mac = re.sub(r"[^0-9A-Fa-f]", "", str(mac_raw or ""))
+    if not MAC_RE.match(clean_mac) or not target_ip or target_ip in ("127.0.0.1", "::1", "localhost"):
+        return False
+    try:
+        mac_bytes = bytes.fromhex(clean_mac)
+        packet = (b"\xff" * 6) + (mac_bytes * 16)
+        ports = {9, 7}
+        if isinstance(custom_port, int) and 1 <= custom_port <= 65535:
+            ports.add(custom_port)
+        sent = False
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        sock.settimeout(1.0)
+        try:
+            for p in ports:
+                try:
+                    sock.sendto(packet, (target_ip, p))
+                    sent = True
+                except OSError:
+                    pass
+        finally:
+            sock.close()
+        return sent
+    except Exception:
+        return False
+
+
+def _evict_stale_rooms(now_mono: float):
+    if len(RELAY_ROOMS) < RELAY_MAX_ROOMS:
+        return
+    # Remove rooms inactive > 24h first, otherwise oldest 15%
+    stale = [k for k, r in RELAY_ROOMS.items() if now_mono - r.get("last_seen", 0.0) > 86400.0]
+    for k in stale:
+        RELAY_ROOMS.pop(k, None)
+    if len(RELAY_ROOMS) >= RELAY_MAX_ROOMS:
+        by_age = sorted(RELAY_ROOMS.items(), key=lambda kv: kv[1].get("last_seen", 0.0))
+        for k, _ in by_age[: max(1, RELAY_MAX_ROOMS // 7)]:
+            RELAY_ROOMS.pop(k, None)
 
 
 def check_rate(ip: str, cost: int = 1) -> tuple[bool, int]:
@@ -224,13 +313,324 @@ class HardenedHandler(BaseHTTPRequestHandler):
     def _reject_method(self):
         self._send_error_plain(405, b"Method Not Allowed", {"Allow": "GET, HEAD"})
 
+    def _send_relay_json(self, code: int, obj: dict):
+        self._send_json(code, obj, {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type, X-Pair-Code",
+            "Cache-Control": "no-store",
+        })
+
+    def do_OPTIONS(self):
+        clean_p = self.path.split("?", 1)[0]
+        if clean_p.startswith("/api/relay/"):
+            self.send_response(204)
+            self._send_security_headers()
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Pair-Code")
+            self.send_header("Access-Control-Max-Age", "86400")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+        self._reject_method()
+
+    def _handle_relay_post(self, route: str, ip: str):
+        ct = (self.headers.get("Content-Type") or "").lower()
+        if "application/json" not in ct:
+            self._send_relay_json(415, {"ok": False, "error": "content_type"})
+            return
+        max_len = RELAY_HOST_MAX_BYTES if route == "/api/relay/host_poll" else RELAY_CLIENT_MAX_BYTES
+        try:
+            length = int(self.headers.get("Content-Length") or "0")
+        except ValueError:
+            self._send_relay_json(400, {"ok": False, "error": "bad_length"})
+            return
+        if length <= 0 or length > max_len:
+            self._send_relay_json(413, {"ok": False, "error": "too_large"})
+            return
+        try:
+            raw = self.rfile.read(length)
+            payload = json.loads(raw.decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ValueError("not_dict")
+        except Exception:
+            self._send_relay_json(400, {"ok": False, "error": "bad_json"})
+            return
+
+        code = _norm_pair_code(payload.get("pair_code") or "")
+        if not code:
+            self._send_relay_json(400, {"ok": False, "error": "bad_code", "message": "Неверный код доступа ПК."})
+            return
+
+        now_mono = time.monotonic()
+
+        if route == "/api/relay/host_poll":
+            secret_raw = str(payload.get("host_secret") or "").strip()
+            if len(secret_raw) < 16 or len(secret_raw) > 128:
+                self._send_relay_json(400, {"ok": False, "error": "bad_secret"})
+                return
+            sec_hash = hashlib.sha256(secret_raw.encode("utf-8")).hexdigest()
+            with RELAY_LOCK:
+                _evict_stale_rooms(now_mono)
+                room = RELAY_ROOMS.get(code)
+                if room is not None and not secrets.compare_digest(room["secret_hash"], sec_hash):
+                    if now_mono - room.get("last_seen", 0.0) < 86400.0:
+                        self._send_relay_json(403, {"ok": False, "error": "code_in_use"})
+                        return
+                    room = None
+                if room is None:
+                    cond_lock = threading.Lock()
+                    room = {
+                        "code": code,
+                        "display_code": _fmt_pair_code(code),
+                        "secret_hash": sec_hash,
+                        "last_seen": now_mono,
+                        "public_ip": ip,
+                        "mac_addr": "",
+                        "wol_port": 9,
+                        "info": {},
+                        "telemetry": {},
+                        "apps": [],
+                        "custom": [],
+                        "work_apps": [],
+                        "music": [],
+                        "lock": cond_lock,
+                        "cmd_cond": threading.Condition(cond_lock),
+                        "res_cond": threading.Condition(cond_lock),
+                        "cmd_queue": collections.deque(maxlen=64),
+                        "results": {},
+                    }
+                    RELAY_ROOMS[code] = room
+
+            with room["lock"]:
+                room["last_seen"] = time.monotonic()
+                if ip and ip not in ("127.0.0.1", "::1"):
+                    room["public_ip"] = ip
+                mac_in = re.sub(r"[^0-9A-Fa-f]", "", str(payload.get("mac_addr") or "")).upper()
+                if MAC_RE.match(mac_in):
+                    room["mac_addr"] = ":".join(mac_in[i:i + 2] for i in range(0, 12, 2))
+                try:
+                    wp = int(payload.get("wol_port") or 9)
+                    if 1 <= wp <= 65535:
+                        room["wol_port"] = wp
+                except Exception:
+                    pass
+                if isinstance(payload.get("info"), dict):
+                    room["info"] = payload["info"]
+                if isinstance(payload.get("telemetry"), dict):
+                    room["telemetry"] = payload["telemetry"]
+                if isinstance(payload.get("apps"), list):
+                    room["apps"] = payload["apps"][:400]
+                if isinstance(payload.get("custom"), list):
+                    room["custom"] = payload["custom"][:60]
+                if isinstance(payload.get("work_apps"), list):
+                    room["work_apps"] = payload["work_apps"][:20]
+                if isinstance(payload.get("music"), list):
+                    room["music"] = payload["music"][:120]
+
+                res_in = payload.get("results")
+                if isinstance(res_in, dict) and res_in:
+                    now_r = time.monotonic()
+                    # Prune expired results older than 30s
+                    expired = [rk for rk, rv in room["results"].items() if now_r - rv.get("ts", 0.0) > 30.0]
+                    for rk in expired:
+                        room["results"].pop(rk, None)
+                    for req_id, r_obj in list(res_in.items())[:32]:
+                        if isinstance(r_obj, dict):
+                            room["results"][str(req_id)] = {
+                                "ts": now_r,
+                                "code": int(r_obj.get("code") or 200),
+                                "data": r_obj.get("data") if isinstance(r_obj.get("data"), dict) else {"ok": False},
+                            }
+                    room["res_cond"].notify_all()
+
+                wait_sec = 0.0
+                try:
+                    wait_sec = min(20.0, max(0.0, float(payload.get("wait_sec") or 0.0)))
+                except Exception:
+                    wait_sec = 0.0
+
+                if not room["cmd_queue"] and wait_sec > 0.0:
+                    room["cmd_cond"].wait(timeout=wait_sec)
+
+                room["last_seen"] = time.monotonic()
+                cmds = []
+                while room["cmd_queue"] and len(cmds) < 12:
+                    cmds.append(room["cmd_queue"].popleft())
+
+            self._send_relay_json(200, {"ok": True, "commands": cmds})
+            return
+
+        # Client routes: protect against brute-forcing pair codes
+        if not _relay_bad_allowed(ip):
+            self._send_relay_json(429, {"ok": False, "error": "too_many_attempts", "message": "Слишком много неверных попыток ввода кода. Подождите 5 минут."})
+            return
+
+        with RELAY_LOCK:
+            room = RELAY_ROOMS.get(code)
+
+        if route == "/api/relay/wake":
+            mac_req = str(payload.get("mac_addr") or "").strip()
+            if room is None:
+                _relay_record_bad(ip)
+                self._send_relay_json(404, {"ok": False, "error": "not_found", "message": "Код ПК не найден в облаке. Откройте Джарвис на ПК один раз."})
+                return
+            with room["lock"]:
+                online = (time.monotonic() - room["last_seen"]) < 45.0
+                pub_ip = room.get("public_ip") or ""
+                mac_use = room.get("mac_addr") or mac_req
+                wol_port = int(room.get("wol_port") or 9)
+                req_id = secrets.token_hex(8)
+                room["cmd_queue"].append({
+                    "id": req_id,
+                    "method": "POST",
+                    "path": "/api/system",
+                    "body": {"action": "wake_pc"},
+                })
+                room["cmd_cond"].notify_all()
+            wol_sent = _send_wol_udp(pub_ip, mac_use, wol_port)
+            self._send_relay_json(200, {
+                "ok": True,
+                "online": online,
+                "queued_wake": True,
+                "wol_sent": wol_sent,
+                "mac_addr": mac_use,
+            })
+            return
+
+        if room is None:
+            _relay_record_bad(ip)
+            self._send_relay_json(404, {
+                "ok": False,
+                "error": "not_found",
+                "message": "ПК с таким кодом ещё не подключён. Запустите Джарвис на ПК и проверьте код в Настройках.",
+            })
+            return
+
+        if route == "/api/relay/client_connect":
+            with room["lock"]:
+                online = (time.monotonic() - room["last_seen"]) < 45.0
+                info_snap = dict(room.get("info") or {})
+                mac_snap = room.get("mac_addr") or ""
+                disp = room.get("display_code") or _fmt_pair_code(code)
+            self._send_relay_json(200, {
+                "ok": True,
+                "online": online,
+                "pair_code": disp,
+                "mac_addr": mac_snap,
+                "has_wol": bool(mac_snap),
+                "info": info_snap,
+            })
+            return
+
+        if route == "/api/relay/client_api":
+            method = str(payload.get("method") or "GET").upper().strip()
+            api_path = str(payload.get("path") or "/api/ping").strip()
+            req_body = payload.get("body") if isinstance(payload.get("body"), dict) else {}
+            if not api_path.startswith("/api/") or len(api_path) > 320:
+                self._send_relay_json(400, {"ok": False, "error": "bad_path"})
+                return
+            path_only = api_path.split("?", 1)[0]
+
+            with room["lock"]:
+                online = (time.monotonic() - room["last_seen"]) < 45.0
+                info_snap = dict(room.get("info") or {})
+                telem_snap = dict(room.get("telemetry") or {})
+                apps_snap = list(room.get("apps") or [])
+                custom_snap = list(room.get("custom") or [])
+                work_snap = list(room.get("work_apps") or [])
+                music_snap = list(room.get("music") or [])
+
+            # Fast zero-latency cached reads for mobile UI polling
+            if method == "GET":
+                if path_only == "/api/ping":
+                    if not online:
+                        self._send_relay_json(503, {"ok": False, "error": "pc_offline"})
+                        return
+                    self._send_relay_json(200, {"ok": True, "version": info_snap.get("version") or "8.0", "cloud": True})
+                    return
+                if path_only == "/api/info":
+                    if not info_snap and not online:
+                        self._send_relay_json(503, {"ok": False, "error": "pc_offline"})
+                        return
+                    out_info = dict(info_snap)
+                    out_info["cloud"] = True
+                    out_info["online"] = online
+                    self._send_relay_json(200, out_info)
+                    return
+                if path_only == "/api/telemetry":
+                    if not online:
+                        self._send_relay_json(503, {"ok": False, "error": "pc_offline"})
+                        return
+                    self._send_relay_json(200, telem_snap)
+                    return
+                if path_only == "/api/apps" and apps_snap:
+                    self._send_relay_json(200, {
+                        "platform": info_snap.get("platform") or "win32",
+                        "ready": True,
+                        "count": len(apps_snap),
+                        "apps": apps_snap,
+                        "custom": custom_snap,
+                    })
+                    return
+                if path_only == "/api/work_apps":
+                    self._send_relay_json(200, {"ok": True, "work_apps": work_snap})
+                    return
+                if path_only == "/api/music":
+                    self._send_relay_json(200, {"ok": True, "tracks": music_snap})
+                    return
+
+            if not online:
+                self._send_relay_json(503, {
+                    "ok": False,
+                    "error": "pc_offline",
+                    "message": "ПК сейчас выключен или в спящем режиме. Нажмите «⚡ Включить ПК».",
+                })
+                return
+
+            req_id = secrets.token_hex(8)
+            with room["lock"]:
+                room["cmd_queue"].append({
+                    "id": req_id,
+                    "method": method,
+                    "path": api_path,
+                    "body": req_body,
+                })
+                room["cmd_cond"].notify_all()
+                deadline = time.monotonic() + 8.5
+                res_entry = room["results"].pop(req_id, None)
+                while res_entry is None:
+                    rem = deadline - time.monotonic()
+                    if rem <= 0:
+                        break
+                    room["res_cond"].wait(timeout=rem)
+                    res_entry = room["results"].pop(req_id, None)
+
+            if res_entry is None:
+                self._send_relay_json(504, {"ok": False, "error": "pc_timeout", "message": "ПК не успел ответить. Проверьте интернет на ПК."})
+                return
+            self._send_relay_json(int(res_entry.get("code") or 200), res_entry.get("data") or {"ok": False})
+            return
+
+        self._reject_method()
+
     def do_POST(self):
         ip = self._client_ip()
+        clean_path = self.path.split("?", 1)[0]
+        if clean_path.startswith("/api/relay/"):
+            ok, retry = check_rate(ip, cost=1)
+            if not ok:
+                self._send_relay_json(429, {"ok": False, "error": "rate_limit", "retry": retry})
+                return
+            self._handle_relay_post(clean_path, ip)
+            return
+
         ok, retry = check_rate(ip, cost=3)
         if not ok:
             self._send_json(429, {"ok": False, "error": "Слишком много запросов."}, {"Retry-After": str(retry)})
             return
-        if self.path.split("?", 1)[0] != "/api/bug-report":
+        if clean_path != "/api/bug-report":
             self._reject_method()
             return
 
@@ -282,7 +682,7 @@ class HardenedHandler(BaseHTTPRequestHandler):
 
         contact = clean_txt(payload.get("contact"), 80)
         platform = clean_txt(payload.get("platform"), 40) or "Windows x64"
-        if platform not in ("Windows x64", "Linux x64", "Mobile PWA", "Website"):
+        if platform not in ("Windows x64", "macOS Apple", "Android APK", "Linux x64", "Mobile PWA", "Website"):
             platform = "Other"
         message = clean_txt(payload.get("message"), 1500)
         if len(message) < 5:
@@ -308,7 +708,6 @@ class HardenedHandler(BaseHTTPRequestHandler):
     do_PUT = _reject_method
     do_DELETE = _reject_method
     do_PATCH = _reject_method
-    do_OPTIONS = _reject_method
     do_TRACE = _reject_method
 
     def _serve(self, head_only: bool):
