@@ -7,6 +7,7 @@ BUNDLE = os.path.join(DL_DIR, "Jarvis-Setup-All-x64.zip")
 SPLIT_TARGETS = [
     "Jarvis-Setup-x64.exe",
     "Jarvis-Updater-x64.exe",
+    "Jarvis-Setup-macOS.tar.gz",
     "vosk-engine-ru.zip",
 ]
 PARTS = [
