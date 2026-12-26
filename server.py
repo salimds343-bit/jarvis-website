@@ -45,13 +45,14 @@ ALLOWED_EXACT = {
     "style.css",
     "app.js",
     "robots.txt",
+    "sitemap.xml",
 }
 ALLOWED_PREFIXES = (
     "assets/",
     "downloads/",
 )
 ALLOWED_EXTS = {
-    ".html", ".css", ".js", ".txt", ".ico", ".png", ".jpg", ".jpeg",
+    ".html", ".css", ".js", ".txt", ".xml", ".ico", ".png", ".jpg", ".jpeg",
     ".webp", ".svg", ".mp3", ".exe", ".gz", ".zip", ".json", ".apk",
 }
 SCANNER_TRAPS = (
