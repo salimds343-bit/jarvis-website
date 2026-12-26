@@ -8,6 +8,7 @@ SPLIT_TARGETS = [
     "Jarvis-Setup-x64.exe",
     "Jarvis-Updater-x64.exe",
     "Jarvis-Setup-macOS.tar.gz",
+    "Jarvis-Android-v8.0.apk",
     "vosk-engine-ru.zip",
 ]
 PARTS = [
