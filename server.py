@@ -477,7 +477,7 @@ class HardenedHandler(BaseHTTPRequestHandler):
 
         now_mono = time.monotonic()
 
-        if route in ("/api/relay/host_poll", "/api/relay/wol_bridge_poll"):
+        if route == "/api/relay/host_poll":
             secret_raw = str(payload.get("host_secret") or "").strip()
             if len(secret_raw) < 16 or len(secret_raw) > 128:
                 self._send_relay_json(400, {"ok": False, "error": "bad_secret"})
@@ -494,23 +494,6 @@ class HardenedHandler(BaseHTTPRequestHandler):
                 if room is None:
                     room = _make_room(code, sec_hash, ip)
                     RELAY_ROOMS[code] = room
-
-            if route == "/api/relay/wol_bridge_poll":
-                wait_b = 0.0
-                try:
-                    wait_b = min(20.0, max(0.0, float(payload.get("wait_sec") or 0.0)))
-                except Exception:
-                    wait_b = 0.0
-                with room["lock"]:
-                    room["last_bridge_seen"] = time.monotonic()
-                    if not room["wol_jobs"] and wait_b > 0.0:
-                        room["bridge_cond"].wait(timeout=wait_b)
-                    room["last_bridge_seen"] = time.monotonic()
-                    jobs = []
-                    while room["wol_jobs"] and len(jobs) < 8:
-                        jobs.append(room["wol_jobs"].popleft())
-                self._send_relay_json(200, {"ok": True, "wol_jobs": jobs})
-                return
 
             meta_changed = False
             with room["lock"]:
@@ -589,11 +572,12 @@ class HardenedHandler(BaseHTTPRequestHandler):
                     room["cmd_cond"].wait(timeout=wait_sec)
 
                 room["last_seen"] = time.monotonic()
+                bridge_online = room.get("last_bridge_seen", 0.0) > 0 and (room["last_seen"] - room.get("last_bridge_seen", 0.0)) < 45.0
                 cmds = []
                 while room["cmd_queue"] and len(cmds) < 12:
                     cmds.append(room["cmd_queue"].popleft())
 
-            self._send_relay_json(200, {"ok": True, "commands": cmds})
+            self._send_relay_json(200, {"ok": True, "commands": cmds, "wol_bridge_online": bridge_online})
             return
 
         # Client routes: protect against brute-forcing pair codes
@@ -603,6 +587,40 @@ class HardenedHandler(BaseHTTPRequestHandler):
 
         with RELAY_LOCK:
             room = RELAY_ROOMS.get(code)
+
+        if route == "/api/relay/wol_bridge_poll":
+            if room is None:
+                _relay_record_bad(ip)
+                self._send_relay_json(404, {"ok": False, "error": "not_found", "message": "Код ПК не найден в облаке. Откройте Джарвис на ПК один раз."})
+                return
+            wait_b = 0.0
+            try:
+                wait_b = min(20.0, max(0.0, float(payload.get("wait_sec") or 0.0)))
+            except Exception:
+                wait_b = 0.0
+            with room["lock"]:
+                room["last_bridge_seen"] = time.monotonic()
+                if not room["wol_jobs"] and wait_b > 0.0:
+                    room["bridge_cond"].wait(timeout=wait_b)
+                now_b = time.monotonic()
+                room["last_bridge_seen"] = now_b
+                jobs = []
+                while room["wol_jobs"] and len(jobs) < 8:
+                    jobs.append(room["wol_jobs"].popleft())
+                mac_b = room.get("mac_addr") or ""
+                wd_b = room.get("wol_diag") if isinstance(room.get("wol_diag"), dict) else {}
+                bcast_b = str(wd_b.get("broadcast") or "255.255.255.255")
+                wport_b = int(room.get("wol_port") or 9)
+                pc_on = room.get("last_seen", 0.0) > 0 and (now_b - room.get("last_seen", 0.0)) < 45.0
+            self._send_relay_json(200, {
+                "ok": True,
+                "wol_jobs": jobs,
+                "mac_addr": mac_b,
+                "broadcast": bcast_b,
+                "wol_port": wport_b,
+                "pc_online": pc_on,
+            })
+            return
 
         if route == "/api/relay/wake":
             mac_req = str(payload.get("mac_addr") or "").strip()
