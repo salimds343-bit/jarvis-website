@@ -85,6 +85,9 @@ IP_HITS: dict[str, collections.deque] = {}
 IP_BANS: dict[str, float] = {}
 
 # ---------- J.A.R.V.I.S. Worldwide Cloud Relay + Wake-on-LAN Hub ----------
+RELAY_STATE_FILE = os.path.join(DATA_DIR, "relay_rooms.json")
+RELAY_SAVE_LOCK = threading.Lock()
+_RELAY_LAST_SAVE = 0.0
 RELAY_LOCK = threading.Lock()
 RELAY_ROOMS: dict[str, dict] = {}
 RELAY_MAX_ROOMS = 2500
@@ -95,6 +98,115 @@ RELAY_BAD_HITS: dict[str, collections.deque] = {}
 RELAY_BAD_WINDOW = 300.0
 RELAY_BAD_MAX = 12               # max 12 wrong pair-code guesses per 5 min per IP
 MAC_RE = re.compile(r"^[0-9A-Fa-f]{12}$")
+WOL_HOST_RE = re.compile(r"^(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+[A-Za-z]{2,63}$|^(?:\d{1,3}\.){3}\d{1,3}$")
+
+
+def _clean_wol_host(raw: str) -> str:
+    s = str(raw or "").strip()
+    if not s or len(s) > 120:
+        return ""
+    if s in ("127.0.0.1", "0.0.0.0", "localhost") or s.startswith(("10.", "192.168.", "100.64.")):
+        return ""
+    return s if WOL_HOST_RE.match(s) else ""
+
+
+def _make_room(code: str, sec_hash: str, pub_ip: str = "") -> dict:
+    cond_lock = threading.Lock()
+    return {
+        "code": code,
+        "display_code": _fmt_pair_code(code),
+        "secret_hash": sec_hash,
+        "last_seen": 0.0,
+        "last_bridge_seen": 0.0,
+        "public_ip": pub_ip,
+        "mac_addr": "",
+        "wol_port": 9,
+        "wol_host": "",
+        "wol_diag": {},
+        "info": {},
+        "telemetry": {},
+        "apps": [],
+        "custom": [],
+        "work_apps": [],
+        "music": [],
+        "lock": cond_lock,
+        "cmd_cond": threading.Condition(cond_lock),
+        "res_cond": threading.Condition(cond_lock),
+        "bridge_cond": threading.Condition(cond_lock),
+        "cmd_queue": collections.deque(maxlen=64),
+        "wol_jobs": collections.deque(maxlen=16),
+        "results": {},
+    }
+
+
+def _load_relay_rooms():
+    if not os.path.isfile(RELAY_STATE_FILE):
+        return
+    try:
+        with open(RELAY_STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return
+        loaded = 0
+        with RELAY_LOCK:
+            for code, meta in data.items():
+                if not isinstance(meta, dict) or len(RELAY_ROOMS) >= RELAY_MAX_ROOMS:
+                    continue
+                nc = _norm_pair_code(code)
+                sh = str(meta.get("secret_hash") or "")
+                if not nc or len(sh) != 64:
+                    continue
+                r = _make_room(nc, sh, str(meta.get("public_ip") or ""))
+                r["mac_addr"] = str(meta.get("mac_addr") or "")
+                try:
+                    wp = int(meta.get("wol_port") or 9)
+                    if 1 <= wp <= 65535:
+                        r["wol_port"] = wp
+                except Exception:
+                    pass
+                r["wol_host"] = _clean_wol_host(meta.get("wol_host") or "")
+                if isinstance(meta.get("wol_diag"), dict):
+                    r["wol_diag"] = meta["wol_diag"]
+                if isinstance(meta.get("info"), dict):
+                    r["info"] = meta["info"]
+                RELAY_ROOMS[nc] = r
+                loaded += 1
+        print(f"Loaded {loaded} persisted relay room(s).", flush=True)
+    except Exception as e:
+        print("Relay state load skipped:", type(e).__name__, e, flush=True)
+
+
+def _save_relay_rooms(force: bool = False):
+    global _RELAY_LAST_SAVE
+    now = time.monotonic()
+    if not force and (now - _RELAY_LAST_SAVE) < 12.0:
+        return
+    if not RELAY_SAVE_LOCK.acquire(blocking=False):
+        return
+    try:
+        _RELAY_LAST_SAVE = now
+        os.makedirs(DATA_DIR, exist_ok=True)
+        snap = {}
+        with RELAY_LOCK:
+            for code, room in RELAY_ROOMS.items():
+                with room["lock"]:
+                    snap[code] = {
+                        "secret_hash": room.get("secret_hash") or "",
+                        "public_ip": room.get("public_ip") or "",
+                        "mac_addr": room.get("mac_addr") or "",
+                        "wol_port": int(room.get("wol_port") or 9),
+                        "wol_host": room.get("wol_host") or "",
+                        "wol_diag": room.get("wol_diag") if isinstance(room.get("wol_diag"), dict) else {},
+                        "info": room.get("info") if isinstance(room.get("info"), dict) else {},
+                    }
+        tmp = RELAY_STATE_FILE + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(snap, f, ensure_ascii=False)
+        os.replace(tmp, RELAY_STATE_FILE)
+    except Exception:
+        pass
+    finally:
+        RELAY_SAVE_LOCK.release()
 
 
 def _norm_pair_code(raw: str) -> str:
@@ -365,7 +477,7 @@ class HardenedHandler(BaseHTTPRequestHandler):
 
         now_mono = time.monotonic()
 
-        if route == "/api/relay/host_poll":
+        if route in ("/api/relay/host_poll", "/api/relay/wol_bridge_poll"):
             secret_raw = str(payload.get("host_secret") or "").strip()
             if len(secret_raw) < 16 or len(secret_raw) > 128:
                 self._send_relay_json(400, {"ok": False, "error": "bad_secret"})
@@ -375,47 +487,66 @@ class HardenedHandler(BaseHTTPRequestHandler):
                 _evict_stale_rooms(now_mono)
                 room = RELAY_ROOMS.get(code)
                 if room is not None and not secrets.compare_digest(room["secret_hash"], sec_hash):
-                    if now_mono - room.get("last_seen", 0.0) < 86400.0:
+                    if room.get("last_seen", 0.0) > 0 and (now_mono - room.get("last_seen", 0.0)) < 86400.0:
                         self._send_relay_json(403, {"ok": False, "error": "code_in_use"})
                         return
                     room = None
                 if room is None:
-                    cond_lock = threading.Lock()
-                    room = {
-                        "code": code,
-                        "display_code": _fmt_pair_code(code),
-                        "secret_hash": sec_hash,
-                        "last_seen": now_mono,
-                        "public_ip": ip,
-                        "mac_addr": "",
-                        "wol_port": 9,
-                        "info": {},
-                        "telemetry": {},
-                        "apps": [],
-                        "custom": [],
-                        "work_apps": [],
-                        "music": [],
-                        "lock": cond_lock,
-                        "cmd_cond": threading.Condition(cond_lock),
-                        "res_cond": threading.Condition(cond_lock),
-                        "cmd_queue": collections.deque(maxlen=64),
-                        "results": {},
-                    }
+                    room = _make_room(code, sec_hash, ip)
                     RELAY_ROOMS[code] = room
 
+            if route == "/api/relay/wol_bridge_poll":
+                wait_b = 0.0
+                try:
+                    wait_b = min(20.0, max(0.0, float(payload.get("wait_sec") or 0.0)))
+                except Exception:
+                    wait_b = 0.0
+                with room["lock"]:
+                    room["last_bridge_seen"] = time.monotonic()
+                    if not room["wol_jobs"] and wait_b > 0.0:
+                        room["bridge_cond"].wait(timeout=wait_b)
+                    room["last_bridge_seen"] = time.monotonic()
+                    jobs = []
+                    while room["wol_jobs"] and len(jobs) < 8:
+                        jobs.append(room["wol_jobs"].popleft())
+                self._send_relay_json(200, {"ok": True, "wol_jobs": jobs})
+                return
+
+            meta_changed = False
             with room["lock"]:
                 room["last_seen"] = time.monotonic()
-                if ip and ip not in ("127.0.0.1", "::1"):
+                if ip and ip not in ("127.0.0.1", "::1") and room.get("public_ip") != ip:
                     room["public_ip"] = ip
+                    meta_changed = True
                 mac_in = re.sub(r"[^0-9A-Fa-f]", "", str(payload.get("mac_addr") or "")).upper()
                 if MAC_RE.match(mac_in):
-                    room["mac_addr"] = ":".join(mac_in[i:i + 2] for i in range(0, 12, 2))
+                    fmt_mac = ":".join(mac_in[i:i + 2] for i in range(0, 12, 2))
+                    if room.get("mac_addr") != fmt_mac:
+                        room["mac_addr"] = fmt_mac
+                        meta_changed = True
                 try:
                     wp = int(payload.get("wol_port") or 9)
-                    if 1 <= wp <= 65535:
+                    if 1 <= wp <= 65535 and room.get("wol_port") != wp:
                         room["wol_port"] = wp
+                        meta_changed = True
                 except Exception:
                     pass
+                if "wol_host" in payload:
+                    wh = _clean_wol_host(payload.get("wol_host") or "")
+                    if room.get("wol_host") != wh:
+                        room["wol_host"] = wh
+                        meta_changed = True
+                if isinstance(payload.get("wol_diag"), dict):
+                    wd_clean = {
+                        "local_ip": str(payload["wol_diag"].get("local_ip") or "")[:32],
+                        "broadcast": str(payload["wol_diag"].get("broadcast") or "")[:32],
+                        "cgnat": bool(payload["wol_diag"].get("cgnat", False)),
+                        "double_nat": bool(payload["wol_diag"].get("double_nat", False)),
+                        "hops": [str(h)[:32] for h in (payload["wol_diag"].get("hops") or [])[:6]],
+                    }
+                    if room.get("wol_diag") != wd_clean:
+                        room["wol_diag"] = wd_clean
+                        meta_changed = True
                 if isinstance(payload.get("info"), dict):
                     room["info"] = payload["info"]
                 if isinstance(payload.get("telemetry"), dict):
@@ -451,6 +582,9 @@ class HardenedHandler(BaseHTTPRequestHandler):
                 except Exception:
                     wait_sec = 0.0
 
+            _save_relay_rooms(force=meta_changed)
+
+            with room["lock"]:
                 if not room["cmd_queue"] and wait_sec > 0.0:
                     room["cmd_cond"].wait(timeout=wait_sec)
 
@@ -477,10 +611,18 @@ class HardenedHandler(BaseHTTPRequestHandler):
                 self._send_relay_json(404, {"ok": False, "error": "not_found", "message": "Код ПК не найден в облаке. Откройте Джарвис на ПК один раз."})
                 return
             with room["lock"]:
-                online = (time.monotonic() - room["last_seen"]) < 45.0
+                now_m = time.monotonic()
+                online = room["last_seen"] > 0 and (now_m - room["last_seen"]) < 45.0
+                bridge_online = room.get("last_bridge_seen", 0.0) > 0 and (now_m - room.get("last_bridge_seen", 0.0)) < 45.0
                 pub_ip = room.get("public_ip") or ""
+                wol_host = room.get("wol_host") or ""
+                wol_target = wol_host or pub_ip
                 mac_use = room.get("mac_addr") or mac_req
                 wol_port = int(room.get("wol_port") or 9)
+                wd = room.get("wol_diag") if isinstance(room.get("wol_diag"), dict) else {}
+                cgnat = bool(wd.get("cgnat", False))
+                double_nat = bool(wd.get("double_nat", False))
+                broadcast_ip = str(wd.get("broadcast") or "255.255.255.255")
                 req_id = secrets.token_hex(8)
                 room["cmd_queue"].append({
                     "id": req_id,
@@ -489,13 +631,48 @@ class HardenedHandler(BaseHTTPRequestHandler):
                     "body": {"action": "wake_pc"},
                 })
                 room["cmd_cond"].notify_all()
-            wol_sent = _send_wol_udp(pub_ip, mac_use, wol_port)
+                if bridge_online and mac_use:
+                    room["wol_jobs"].append({
+                        "id": req_id,
+                        "mac_addr": mac_use,
+                        "broadcast": broadcast_ip,
+                        "port": wol_port,
+                    })
+                    room["bridge_cond"].notify_all()
+            wol_sent = _send_wol_udp(wol_target, mac_use, wol_port) if (not cgnat or wol_host) else False
+            if online:
+                msg = "ПК уже в сети — экран пробуждён."
+                can_wake = True
+            elif bridge_online and mac_use:
+                msg = f"Команда включения передана домашнему WoL-мосту ({broadcast_ip}:{wol_port})! Подождите 10–25 сек."
+                can_wake = True
+            elif wol_host and wol_sent:
+                msg = f"Magic Packet отправлен на {wol_host}:{wol_port}. Убедитесь, что UDP {wol_port} проброшен до ПК."
+                can_wake = True
+            elif cgnat:
+                msg = ("Интернет-включение заблокировано провайдером (CGNAT / серый IP). "
+                       "По домашнему Wi-Fi WoL работает, а из любой точки мира нужна умная Wi-Fi розетка "
+                       "(+ BIOS Restore on AC Power Loss), белый IP или домашний WoL-мост.")
+                can_wake = False
+            elif double_nat:
+                msg = (f"Обнаружен двойной NAT дома — UDP {wol_port} отправлен на {wol_target}, "
+                       "но нужно пробросить порт через оба роутера (или перевести второй в режим AP/моста).")
+                can_wake = wol_sent
+            else:
+                msg = f"Magic Packet отправлен на {wol_target}:{wol_port}. Для срабатывания нужен проброс UDP {wol_port} на роутере."
+                can_wake = wol_sent
             self._send_relay_json(200, {
-                "ok": True,
+                "ok": can_wake,
                 "online": online,
+                "bridge_online": bridge_online,
                 "queued_wake": True,
                 "wol_sent": wol_sent,
+                "wol_target": wol_target,
+                "cgnat": cgnat,
+                "double_nat": double_nat,
+                "broadcast": broadcast_ip,
                 "mac_addr": mac_use,
+                "message": msg,
             })
             return
 
@@ -510,15 +687,22 @@ class HardenedHandler(BaseHTTPRequestHandler):
 
         if route == "/api/relay/client_connect":
             with room["lock"]:
-                online = (time.monotonic() - room["last_seen"]) < 45.0
+                now_m = time.monotonic()
+                online = room["last_seen"] > 0 and (now_m - room["last_seen"]) < 45.0
+                bridge_online = room.get("last_bridge_seen", 0.0) > 0 and (now_m - room.get("last_bridge_seen", 0.0)) < 45.0
                 info_snap = dict(room.get("info") or {})
                 mac_snap = room.get("mac_addr") or ""
+                wol_host_snap = room.get("wol_host") or ""
+                wol_diag_snap = dict(room.get("wol_diag") or {})
                 disp = room.get("display_code") or _fmt_pair_code(code)
             self._send_relay_json(200, {
                 "ok": True,
                 "online": online,
+                "wol_bridge_online": bridge_online,
                 "pair_code": disp,
                 "mac_addr": mac_snap,
+                "wol_host": wol_host_snap,
+                "wol_diag": wol_diag_snap,
                 "has_wol": bool(mac_snap),
                 "info": info_snap,
             })
@@ -828,6 +1012,7 @@ class ReusableThreadingServer(ThreadingHTTPServer):
 
 
 def main():
+    _load_relay_rooms()
     while True:
         srv = None
         try:
